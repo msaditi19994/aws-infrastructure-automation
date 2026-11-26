@@ -1,0 +1,37 @@
+---
+- name: Configure AWS EC2 Web Server
+
+  hosts: aws_servers
+  become: yes
+
+  tasks:
+
+    - name: Update Ubuntu packages
+      apt:
+        update_cache: yes
+
+    - name: Install Nginx
+      apt:
+        name: nginx
+        state: present
+
+    - name: Create web page
+      copy:
+        dest: /var/www/html/index.html
+        content: |
+          <html>
+          <head>
+            <title>AWS DevOps Project</title>
+          </head>
+          <body>
+            <h1>Welcome to AWS Infrastructure Automation!</h1>
+            <h2>Terraform + Ansible</h2>
+            <p>EC2 deployment successful.</p>
+          </body>
+          </html>
+
+    - name: Start Nginx
+      service:
+        name: nginx
+        state: started
+        enabled: yes

@@ -1,0 +1,18 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+crash.log
+
+# SSH private keys
+*.pem
+*_key
+id_rsa
+id_ed25519
+
+# Mac
+.DS_Store
+
+# Ansible
+*.retry
