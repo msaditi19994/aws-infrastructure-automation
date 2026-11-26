@@ -1,0 +1,156 @@
+
+name: AWS Terraform and Ansible CI/CD
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  # JOB 1: TERRAFORM VALIDATION
+  terraform-validation:
+    name: Terraform Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive terraform
+
+      - name: Terraform Initialize
+        run: terraform -chdir=terraform init -backend=false -input=false
+
+      - name: Terraform Validate
+        run: terraform -chdir=terraform validate
+
+
+  # JOB 2: ANSIBLE VALIDATION
+  ansible-validation:
+    name: Ansible Validation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install Ansible
+        run: |
+          python -m pip install --upgrade pip
+          pip install ansible
+
+      - name: Check Ansible Version
+        run: ansible --version
+
+      - name: Check Ansible Playbook Syntax
+        run: |
+          ansible-playbook \
+            -i ansible/inventory/hosts.ini \
+            ansible/playbooks/site.yml \
+            --syntax-check
+
+
+  # JOB 3: DEPLOY TO AWS EC2
+  deploy:
+    name: Deploy Nginx to EC2
+    runs-on: ubuntu-latest
+
+    needs:
+      - terraform-validation
+      - ansible-validation
+
+    # Do not deploy on pull requests
+    if: github.event_name != 'pull_request'
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Install Ansible
+        run: |
+          python -m pip install --upgrade pip
+          pip install ansible
+
+      - name: Configure SSH
+        env:
+          EC2_SSH_PRIVATE_KEY: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$EC2_SSH_PRIVATE_KEY" \
+            > ~/.ssh/aws_devops_key
+
+          chmod 600 ~/.ssh/aws_devops_key
+
+          ssh-keyscan -H "$EC2_HOST" >> ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Create CI Ansible Inventory
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          mkdir -p ansible/inventory
+
+          cat > ansible/inventory/ci.ini <<EOF
+          [aws_servers]
+          web-server ansible_host=${EC2_HOST} ansible_user=ubuntu ansible_ssh_private_key_file=$HOME/.ssh/aws_devops_key ansible_python_interpreter=/usr/bin/python3
+          EOF
+
+      - name: Test EC2 SSH Connection
+        run: |
+          ssh -i ~/.ssh/aws_devops_key \
+            -o IdentitiesOnly=yes \
+            ubuntu@${{ secrets.EC2_HOST }} \
+            "echo SSH connection successful"
+
+      - name: Deploy Application using Ansible
+        run: |
+          cd ansible
+
+          ansible-playbook \
+            -i inventory/ci.ini \
+            playbooks/site.yml
+
+      - name: Verify Nginx Website
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+        run: |
+          for i in {1..10}; do
+            if curl --fail --silent "http://${EC2_HOST}"; then
+              echo "Website deployment successful!"
+              exit 0
+            fi
+            sleep 10
+          done
+
+          echo "Website health check failed"
+          exit 1
+
